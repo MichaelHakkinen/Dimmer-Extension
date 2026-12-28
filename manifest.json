@@ -29,7 +29,8 @@
   "permissions": [
     "storage",
     "activeTab",
-    "contextMenus"
+    "contextMenus",
+    "alarms"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -43,6 +44,7 @@
         "css/content.css"
       ],
       "js": [
+        "common.js",
         "content.js"
       ],
       "run_at": "document_start",

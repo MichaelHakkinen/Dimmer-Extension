@@ -13,6 +13,10 @@
   --dimmer-grayscale: 0%;
 }
 
+/* Everything below is for screens only, so printed pages keep the site's own colors
+   and never waste ink. (This block runs to the end of the file.) */
+@media screen {
+
 /* ==========================================================================
    Anti-Flicker Early Guard
    ========================================================================== */
@@ -111,7 +115,7 @@ html.dimmer-active:is(.dimmer-mode-smart, .dimmer-mode-oled) :is(img, video, can
 html.dimmer-active.dimmer-mode-night {
   filter: brightness(var(--dimmer-brightness, 80%))
           contrast(var(--dimmer-contrast, 95%))
-          sepia(var(--dimmer-sepia, 40%))
+          sepia(calc(40% + var(--dimmer-sepia, 0%) * 0.6)) /* always warm; the slider adds more */
           grayscale(var(--dimmer-grayscale, 0%)) !important;
 }
 
@@ -200,16 +204,18 @@ html.dimmer-active ::-webkit-scrollbar-thumb:hover {
   background: #50575d !important;
 }
 
-/* ==========================================================================
-   Print Optimization: Never waste ink when printing
-   ========================================================================== */
-@media print {
-  html.dimmer-active {
-    filter: none !important;
-    background-color: #ffffff !important;
-    color: #000000 !important;
-  }
-  html.dimmer-active * {
-    filter: none !important;
-  }
+/* Invert modes flip scrollbars with the page, so start from light colors */
+html.dimmer-active:is(.dimmer-mode-smart, .dimmer-mode-oled) ::-webkit-scrollbar-track {
+  background: #f2f2f2 !important;
 }
+
+html.dimmer-active:is(.dimmer-mode-smart, .dimmer-mode-oled) ::-webkit-scrollbar-thumb {
+  background: #b8b8b8 !important;
+  border-color: #f2f2f2 !important;
+}
+
+html.dimmer-active:is(.dimmer-mode-smart, .dimmer-mode-oled) ::-webkit-scrollbar-thumb:hover {
+  background: #a0a0a0 !important;
+}
+
+} /* end @media screen */

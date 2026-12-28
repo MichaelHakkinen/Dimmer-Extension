@@ -57,6 +57,7 @@
 ```
 Dimmer Extension/
 ├── manifest.json              # Chrome Manifest V3 configuration
+├── common.js                  # Shared settings, validation and site rules
 ├── background.js              # Background service worker (shortcuts, menus, badges)
 ├── content.js                 # Content script injected at document_start
 ├── css/

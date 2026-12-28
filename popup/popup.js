@@ -4,21 +4,10 @@
  */
 
 document.addEventListener('DOMContentLoaded', () => {
-  const DEFAULT_CONFIG = {
-    enabled: true,
-    mode: 'smart',
-    brightness: 90,
-    contrast: 95,
-    sepia: 0,
-    grayscale: 0,
-    activationMode: 'always',
-    scheduleStart: '19:00',
-    scheduleEnd: '07:00',
-    siteListMode: 'blacklist',
-    excludedSites: []
-  };
+  const { DEFAULT_CONFIG, cleanDomain, hostnameFromUrl, isSiteAllowed, isAutomationOn, listWithSite } = DimmerCommon;
+  const systemDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
-  let currentConfig = { ...DEFAULT_CONFIG };
+  const store = DimmerCommon.createConfigStore(updateUI);
   let currentDomain = null;
 
   // UI Elements
@@ -46,40 +35,18 @@ document.addEventListener('DOMContentLoaded', () => {
   const schedStart = document.getElementById('schedStart');
   const schedEnd = document.getElementById('schedEnd');
 
+  const siteListTitle = document.getElementById('siteListTitle');
   const excludedCount = document.getElementById('excludedCount');
   const excludedList = document.getElementById('excludedList');
   const manualSiteInput = document.getElementById('manualSiteInput');
   const manualAddSiteBtn = document.getElementById('manualAddSiteBtn');
 
   /**
-   * Helper: extract clean domain from url
-   */
-  function extractHostname(url) {
-    try {
-      const u = new URL(url);
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
-      return u.hostname.toLowerCase().replace(/^www\./, '');
-    } catch (e) {
-      return null;
-    }
-  }
-
-  /**
-   * Check if current site is excluded
-   */
-  function isSiteExcluded(domain, list) {
-    if (!domain || !Array.isArray(list)) return false;
-    return list.some(item => {
-      const clean = item.toLowerCase().trim().replace(/^www\./, '');
-      return domain === clean || domain.endsWith('.' + clean);
-    });
-  }
-
-  /**
    * Update UI state to reflect currentConfig
    */
   function updateUI() {
-    masterToggle.checked = currentConfig.enabled !== false;
+    const currentConfig = store.config;
+    masterToggle.checked = currentConfig.enabled;
 
     // Active theme mode
     themeBtns.forEach(btn => {
@@ -91,16 +58,16 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Sliders
-    sliderBrightness.value = currentConfig.brightness ?? 90;
+    sliderBrightness.value = currentConfig.brightness;
     valBrightness.textContent = `${sliderBrightness.value}%`;
 
-    sliderContrast.value = currentConfig.contrast ?? 95;
+    sliderContrast.value = currentConfig.contrast;
     valContrast.textContent = `${sliderContrast.value}%`;
 
-    sliderSepia.value = currentConfig.sepia ?? 0;
+    sliderSepia.value = currentConfig.sepia;
     valSepia.textContent = `${sliderSepia.value}%`;
 
-    sliderGrayscale.value = currentConfig.grayscale ?? 0;
+    sliderGrayscale.value = currentConfig.grayscale;
     valGrayscale.textContent = `${sliderGrayscale.value}%`;
 
     // Activation mode
@@ -108,16 +75,15 @@ document.addEventListener('DOMContentLoaded', () => {
       r.checked = (r.value === currentConfig.activationMode);
     });
     scheduleInputs.style.display = (currentConfig.activationMode === 'schedule') ? 'flex' : 'none';
-    schedStart.value = currentConfig.scheduleStart || '19:00';
-    schedEnd.value = currentConfig.scheduleEnd || '07:00';
+    schedStart.value = currentConfig.scheduleStart;
+    schedEnd.value = currentConfig.scheduleEnd;
 
     // Current Site Card
     if (currentDomain) {
       siteDomain.textContent = currentDomain;
-      const excluded = isSiteExcluded(currentDomain, currentConfig.excludedSites);
-      const isSiteActive = currentConfig.enabled && !excluded;
+      const allowed = isSiteAllowed(currentDomain, currentConfig);
 
-      siteToggle.checked = !excluded;
+      siteToggle.checked = allowed;
       siteToggle.disabled = !currentConfig.enabled;
 
       if (!currentConfig.enabled) {
@@ -125,13 +91,16 @@ document.addEventListener('DOMContentLoaded', () => {
         siteStatus.className = 'site-status disabled';
         siteToggleLabel.textContent = 'Paused';
         siteCard.classList.add('site-disabled');
-      } else if (isSiteActive) {
-        siteStatus.textContent = 'Dark Mode Active';
+      } else if (allowed) {
+        if (isAutomationOn(currentConfig, systemDarkQuery.matches)) siteStatus.textContent = 'Dark Mode Active';
+        else if (currentConfig.activationMode === 'schedule') siteStatus.textContent = `Starts at ${currentConfig.scheduleStart}`;
+        else siteStatus.textContent = 'Waiting for system dark mode';
         siteStatus.className = 'site-status';
         siteToggleLabel.textContent = 'Active';
         siteCard.classList.remove('site-disabled');
       } else {
-        siteStatus.textContent = 'Excluded on this site';
+        siteStatus.textContent = currentConfig.siteListMode === 'whitelist'
+          ? 'Not in your included sites' : 'Excluded on this site';
         siteStatus.className = 'site-status disabled';
         siteToggleLabel.textContent = 'Disabled';
         siteCard.classList.add('site-disabled');
@@ -151,17 +120,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /**
-   * Render excluded sites in accordion
+   * Render the site list in accordion
    */
   function renderExcludedList() {
-    const list = Array.isArray(currentConfig.excludedSites) ? currentConfig.excludedSites : [];
+    const list = store.config.excludedSites;
+    const isWhitelist = store.config.siteListMode === 'whitelist';
+    siteListTitle.textContent = isWhitelist ? 'Included Sites' : 'Excluded Sites';
     excludedCount.textContent = list.length;
     excludedList.innerHTML = '';
 
     if (list.length === 0) {
       const emptyMsg = document.createElement('li');
       emptyMsg.className = 'empty-list-msg';
-      emptyMsg.textContent = 'No excluded websites yet';
+      emptyMsg.textContent = isWhitelist ? 'No included websites yet' : 'No excluded websites yet';
       excludedList.appendChild(emptyMsg);
       return;
     }
@@ -176,7 +147,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const removeBtn = document.createElement('button');
       removeBtn.className = 'btn-remove-site';
       removeBtn.innerHTML = '&times;';
-      removeBtn.title = `Remove ${site} from exclusion`;
+      removeBtn.title = `Remove ${site} from the list`;
       removeBtn.addEventListener('click', () => {
         removeExcludedSite(site);
       });
@@ -188,53 +159,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /**
-   * Save configuration to chrome storage and broadcast
-   */
-  function saveConfig(updatedProps) {
-    currentConfig = { ...currentConfig, ...updatedProps };
-    chrome.storage.local.set(currentConfig, () => {
-      updateUI();
-      broadcastToActiveTab();
-    });
-  }
-
-  /**
-   * Send direct update to current tab
-   */
-  function broadcastToActiveTab() {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0] && tabs[0].id) {
-        chrome.tabs.sendMessage(tabs[0].id, {
-          action: 'UPDATE_CONFIG',
-          config: currentConfig
-        }).catch(() => {
-          // Tab might not be a valid target or content script not ready
-        });
-      }
-    });
-  }
-
-  /**
-   * Remove a site from exclusion list
+   * Remove a site from the site list
    */
   function removeExcludedSite(site) {
-    let list = Array.isArray(currentConfig.excludedSites) ? [...currentConfig.excludedSites] : [];
-    list = list.filter(s => s.toLowerCase() !== site.toLowerCase());
-    saveConfig({ excludedSites: list });
+    store.save({ excludedSites: store.config.excludedSites.filter(s => s !== site) });
   }
 
   /**
-   * Add a site to exclusion list
+   * Add a site to the site list
    */
   function addExcludedSite(site) {
-    const clean = site.toLowerCase().trim().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
-    if (!clean) return;
-
-    let list = Array.isArray(currentConfig.excludedSites) ? [...currentConfig.excludedSites] : [];
-    if (!list.includes(clean)) {
-      list.push(clean);
-      saveConfig({ excludedSites: list });
-    }
+    const clean = cleanDomain(site);
+    const list = store.config.excludedSites;
+    if (clean && !list.includes(clean)) store.save({ excludedSites: [...list, clean] });
   }
 
   // ==========================================
@@ -251,62 +188,47 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Master switch
   masterToggle.addEventListener('change', () => {
-    saveConfig({ enabled: masterToggle.checked });
+    store.save({ enabled: masterToggle.checked });
   });
 
   // Current Site Switch
   siteToggle.addEventListener('change', () => {
     if (!currentDomain) return;
-    let list = Array.isArray(currentConfig.excludedSites) ? [...currentConfig.excludedSites] : [];
-    const isExcluded = isSiteExcluded(currentDomain, list);
-
-    if (siteToggle.checked) {
-      // User wants it ACTIVE on this site -> remove from excluded
-      list = list.filter(item => {
-        const clean = item.toLowerCase().trim().replace(/^www\./, '');
-        return currentDomain !== clean && !currentDomain.endsWith('.' + clean);
-      });
-    } else {
-      // User wants it DISABLED on this site -> add to excluded
-      if (!isExcluded) {
-        list.push(currentDomain);
-      }
-    }
-    saveConfig({ excludedSites: list });
+    store.save({ excludedSites: listWithSite(currentDomain, store.config, siteToggle.checked) });
   });
 
   // Theme modes
   themeBtns.forEach(btn => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.mode;
-      saveConfig({ mode });
+      store.save({ mode });
     });
   });
 
   // Sliders
   sliderBrightness.addEventListener('input', (e) => {
     valBrightness.textContent = `${e.target.value}%`;
-    saveConfig({ brightness: Number(e.target.value) });
+    store.save({ brightness: Number(e.target.value) });
   });
 
   sliderContrast.addEventListener('input', (e) => {
     valContrast.textContent = `${e.target.value}%`;
-    saveConfig({ contrast: Number(e.target.value) });
+    store.save({ contrast: Number(e.target.value) });
   });
 
   sliderSepia.addEventListener('input', (e) => {
     valSepia.textContent = `${e.target.value}%`;
-    saveConfig({ sepia: Number(e.target.value) });
+    store.save({ sepia: Number(e.target.value) });
   });
 
   sliderGrayscale.addEventListener('input', (e) => {
     valGrayscale.textContent = `${e.target.value}%`;
-    saveConfig({ grayscale: Number(e.target.value) });
+    store.save({ grayscale: Number(e.target.value) });
   });
 
   // Reset sliders
   resetSlidersBtn.addEventListener('click', () => {
-    saveConfig({
+    store.save({
       brightness: DEFAULT_CONFIG.brightness,
       contrast: DEFAULT_CONFIG.contrast,
       sepia: DEFAULT_CONFIG.sepia,
@@ -318,17 +240,17 @@ document.addEventListener('DOMContentLoaded', () => {
   activationRadios.forEach(radio => {
     radio.addEventListener('change', () => {
       if (radio.checked) {
-        saveConfig({ activationMode: radio.value });
+        store.save({ activationMode: radio.value });
       }
     });
   });
 
   schedStart.addEventListener('change', () => {
-    saveConfig({ scheduleStart: schedStart.value });
+    if (schedStart.value) store.save({ scheduleStart: schedStart.value });
   });
 
   schedEnd.addEventListener('change', () => {
-    saveConfig({ scheduleEnd: schedEnd.value });
+    if (schedEnd.value) store.save({ scheduleEnd: schedEnd.value });
   });
 
   // Add site manually
@@ -351,13 +273,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // ==========================================
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     if (tabs[0] && tabs[0].url) {
-      currentDomain = extractHostname(tabs[0].url);
+      currentDomain = hostnameFromUrl(tabs[0].url);
     }
-
-    chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
-      currentConfig = { ...DEFAULT_CONFIG, ...items };
-      updateUI();
-    });
+    store.refresh();
   });
 });
 
