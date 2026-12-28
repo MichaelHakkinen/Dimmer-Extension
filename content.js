@@ -10,23 +10,24 @@
   if (window.__DIMMER_INITIALIZED__) return;
   window.__DIMMER_INITIALIZED__ = true;
 
-  // Default configuration
-  const DEFAULT_CONFIG = {
-    enabled: true,
-    mode: 'smart', // 'smart', 'oled', 'night', 'deep'
-    brightness: 90,
-    contrast: 95,
-    sepia: 0,
-    grayscale: 0,
-    activationMode: 'always', // 'always', 'system', 'schedule'
-    scheduleStart: '19:00',
-    scheduleEnd: '07:00',
-    siteListMode: 'blacklist', // 'blacklist' (invert all except excluded), 'whitelist' (invert only included)
-    excludedSites: []
-  };
+  const { DEFAULT_CONFIG, cleanDomain, normalizeConfig } = DimmerCommon;
+  const { parseColor, luminance } = DimmerColors;
 
-  let currentConfig = { ...DEFAULT_CONFIG };
-  const currentHostname = window.location.hostname.toLowerCase().replace(/^www\./, '');
+  let currentConfig = normalizeConfig({});
+  const isFrame = window !== window.top;
+  // Embedded frames follow the rules of the site in the address bar, not their own domain
+  const currentHostname = getSiteHostname();
+  const systemDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+  function getSiteHostname() {
+    if (!isFrame) return cleanDomain(window.location.hostname);
+    const ancestors = window.location.ancestorOrigins; // nearest parent first, top page last
+    try {
+      return cleanDomain(new URL(ancestors[ancestors.length - 1]).hostname);
+    } catch (e) {
+      return ''; // the top page has no domain (e.g. a local file)
+    }
+  }
 
   // Invert-based modes would turn an already-dark site light, so they are skipped there
   const INVERT_MODES = ['smart', 'oled'];
@@ -37,6 +38,7 @@
     'dimmer-mode-oled',
     'dimmer-mode-night',
     'dimmer-mode-deep',
+    'dimmer-frame',
     'dimmer-font-smoothing',
     'dimmer-font-bold-medium',
     'dimmer-font-bold-high'
@@ -45,20 +47,36 @@
   // Classes applyTheme last put on <html>; used to restore them if the site wipes them
   let expectedClasses = [];
   let configLoaded = false;
+  let themeActive = false;
 
-  function parseColor(str) {
-    const m = str && str.match(/rgba?\(([^)]+)\)/);
-    if (!m) return null;
-    const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
-    return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
-  }
+  /**
+   * Many apps paint their background on a full-page wrapper (#root, #app) instead
+   * of <body>. Follow page-sized elements down and return the innermost solid color.
+   */
+  function findWrapperBackground() {
+    const pageWidth = window.innerWidth;
+    const pageHeight = Math.max(window.innerHeight, document.documentElement.scrollHeight);
+    if (!pageWidth || !pageHeight) return null;
 
-  function luminance({ r, g, b }) {
-    const lin = (c) => {
-      c /= 255;
-      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    let bg = null;
+    let el = document.body;
+    for (let depth = 0; el && depth < 8; depth++) {
+      let wrapper = null;
+      for (const child of el.children) {
+        const rect = child.getBoundingClientRect();
+        if (rect.width < pageWidth * 0.9 || rect.height < pageHeight * 0.9) continue;
+        const style = getComputedStyle(child);
+        if (style.visibility === 'hidden' || parseFloat(style.opacity) < 0.5) continue;
+        // Prefer normal content; a fixed element may just be an overlay
+        if (!wrapper || style.position !== 'fixed') wrapper = { child, style };
+        if (style.position !== 'fixed') break;
+      }
+      if (!wrapper) break;
+      const c = parseColor(wrapper.style.backgroundColor);
+      if (c && c.a > 0.5) bg = c;
+      el = wrapper.child;
+    }
+    return bg;
   }
 
   /**
@@ -71,18 +89,29 @@
     const body = document.body;
     if (!root || !body) return false;
 
+    const recoloring = DimmerColors.enabled;
+    if (recoloring) {
+      root.classList.add('dimmer-measuring');
+      DimmerColors.setEnabled(false);
+    }
     const saved = DIMMER_CLASSES.filter(c => root.classList.contains(c));
     root.classList.remove(...saved);
 
-    let bg = null;
+    let bg = findWrapperBackground();
     for (const el of [body, root]) {
+      if (bg) break;
       const c = parseColor(getComputedStyle(el).backgroundColor);
-      if (c && c.a > 0.5) { bg = c; break; }
+      if (c && c.a > 0.5) bg = c;
     }
     const textColor = parseColor(getComputedStyle(body).color);
     const scheme = getComputedStyle(root).colorScheme || '';
 
     root.classList.add(...saved);
+    if (recoloring) {
+      DimmerColors.setEnabled(true);
+      void body.offsetWidth; // settle on our colors before transitions are allowed again
+      root.classList.remove('dimmer-measuring');
+    }
 
     if (bg) return luminance(bg) < 0.2;
     // Transparent page: the canvas is dark only if the page opted into a dark color-scheme
@@ -91,62 +120,31 @@
   }
 
   function refreshNativeDark() {
+    // While Dimmer is off here there is nothing to decide; applyTheme checks when it turns on
+    if (!configLoaded || !themeActive) return;
     const isDark = detectNativeDark();
     if (isDark !== pageIsNativelyDark) {
       pageIsNativelyDark = isDark;
-      // Before settings arrive, applying defaults could switch on a disabled site
-      if (configLoaded) applyTheme(currentConfig);
+      applyTheme(currentConfig);
     }
+  }
+
+  // Settings load asynchronously, so remember per tab that Dimmer is off on this
+  // site. Otherwise the guard below would flash a dark background there on each load.
+  const OFF_HINT_KEY = '__dimmer_off__';
+  function readOffHint() {
+    try { return sessionStorage.getItem(OFF_HINT_KEY) === '1'; } catch (e) { return false; }
+  }
+  function writeOffHint(isOff) {
+    try {
+      if (isOff) sessionStorage.setItem(OFF_HINT_KEY, '1');
+      else sessionStorage.removeItem(OFF_HINT_KEY);
+    } catch (e) { /* storage is blocked, e.g. in sandboxed frames */ }
   }
 
   // Fast anti-flicker guard before settings load
-  if (document.documentElement) {
+  if (document.documentElement && !readOffHint()) {
     document.documentElement.classList.add('dimmer-preloading');
-  }
-
-  /**
-   * Determine if the current site should have dark mode active based on rules
-   */
-  function shouldBeActive(config) {
-    if (!config.enabled) return false;
-
-    // Check activation mode (Schedule / System theme)
-    if (config.activationMode === 'system') {
-      const isSystemDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (!isSystemDark) return false;
-    } else if (config.activationMode === 'schedule') {
-      const now = new Date();
-      const currentMinutes = now.getHours() * 60 + now.getMinutes();
-
-      const [startH, startM] = (config.scheduleStart || '19:00').split(':').map(Number);
-      const [endH, endM] = (config.scheduleEnd || '07:00').split(':').map(Number);
-      const startMinutes = startH * 60 + startM;
-      const endMinutes = endH * 60 + endM;
-
-      let inSchedule = false;
-      if (startMinutes > endMinutes) {
-        // Overnight schedule, e.g. 19:00 to 07:00
-        inSchedule = (currentMinutes >= startMinutes || currentMinutes < endMinutes);
-      } else {
-        inSchedule = (currentMinutes >= startMinutes && currentMinutes < endMinutes);
-      }
-      if (!inSchedule) return false;
-    }
-
-    // Check domain whitelist/blacklist
-    const list = Array.isArray(config.excludedSites) ? config.excludedSites : [];
-    const isDomainInList = list.some(item => {
-      const cleanItem = item.toLowerCase().trim().replace(/^www\./, '');
-      return currentHostname === cleanItem || currentHostname.endsWith('.' + cleanItem);
-    });
-
-    if (config.siteListMode === 'blacklist') {
-      // Invert everywhere EXCEPT sites in list
-      return !isDomainInList;
-    } else {
-      // Invert ONLY sites in list
-      return isDomainInList;
-    }
   }
 
   /**
@@ -156,17 +154,24 @@
     const root = document.documentElement;
     if (!root) return;
 
-    const isActive = shouldBeActive(config);
+    const isActive = DimmerCommon.shouldBeActive(currentHostname, config, systemDarkQuery.matches);
+    if (isActive && !themeActive) pageIsNativelyDark = detectNativeDark();
+    themeActive = isActive;
+    writeOffHint(!isActive);
     const wanted = [];
 
     if (isActive) {
-      const mode = config.mode || 'smart';
+      const mode = config.mode;
       wanted.push('dimmer-active');
-      // Site is already dark: inverting it would make it light again, so leave it as-is
-      if (!(pageIsNativelyDark && INVERT_MODES.includes(mode))) {
+      if (isFrame) wanted.push('dimmer-frame');
+      // Site is already dark: inverting would make it light again and recoloring isn't needed
+      const alreadyDark = pageIsNativelyDark && mode !== 'night';
+      // The top page's Night Shift filter already covers its frames; don't dim them twice
+      const skipNight = isFrame && mode === 'night';
+      if (!alreadyDark && !skipNight) {
         wanted.push(`dimmer-mode-${mode}`);
       }
-      if (config.fontSmoothing !== false) wanted.push('dimmer-font-smoothing');
+      if (config.fontSmoothing) wanted.push('dimmer-font-smoothing');
       if (config.fontBold === 'medium') wanted.push('dimmer-font-bold-medium');
       else if (config.fontBold === 'high') wanted.push('dimmer-font-bold-high');
     }
@@ -176,18 +181,21 @@
     syncRootClasses();
 
     if (isActive) {
-
       // Set CSS variables for custom adjustments
-      root.style.setProperty('--dimmer-brightness', `${config.brightness ?? 90}%`);
-      root.style.setProperty('--dimmer-contrast', `${config.contrast ?? 95}%`);
-      root.style.setProperty('--dimmer-sepia', `${config.sepia ?? 0}%`);
-      root.style.setProperty('--dimmer-grayscale', `${config.grayscale ?? 0}%`);
+      root.style.setProperty('--dimmer-brightness', `${config.brightness}%`);
+      root.style.setProperty('--dimmer-contrast', `${config.contrast}%`);
+      root.style.setProperty('--dimmer-sepia', `${config.sepia}%`);
+      root.style.setProperty('--dimmer-grayscale', `${config.grayscale}%`);
     } else {
       root.style.removeProperty('--dimmer-brightness');
       root.style.removeProperty('--dimmer-contrast');
       root.style.removeProperty('--dimmer-sepia');
       root.style.removeProperty('--dimmer-grayscale');
     }
+
+    // Pictures only need flipping back while the page is inverted
+    if (INVERT_MODES.some(mode => wanted.includes(`dimmer-mode-${mode}`))) setPageWork('media');
+    else setPageWork(wanted.includes('dimmer-mode-deep') ? 'colors' : null);
   }
 
   function syncRootClasses() {
@@ -214,7 +222,8 @@
   let animateTimer = null;
   function applyThemeAnimated(config) {
     const root = document.documentElement;
-    if (root) {
+    // Hidden tabs pause the fade halfway, so the old look would flash on return
+    if (root && config.smoothTransition && !document.hidden) {
       root.classList.add('dimmer-animate');
       clearTimeout(animateTimer);
       animateTimer = setTimeout(() => root.classList.remove('dimmer-animate'), 300);
@@ -232,15 +241,11 @@
         document.documentElement?.classList.remove('dimmer-preloading');
         return;
       }
-      currentConfig = { ...DEFAULT_CONFIG, ...items };
+      currentConfig = normalizeConfig(items);
       configLoaded = true;
-      if (document.body) pageIsNativelyDark = detectNativeDark();
       applyTheme(currentConfig);
     });
   }
-
-  // Initial load
-  loadConfigAndApply();
 
   /**
    * Transparent diagrams/screenshots are usually drawn for a white page: their
@@ -276,10 +281,10 @@
   }
 
   // Image load events don't bubble, so listen in the capture phase (covers lazy-loaded images)
-  document.addEventListener('load', (e) => markImage(e.target), true);
-  document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('img').forEach(markImage);
-  }, { once: true });
+  document.addEventListener('load', (e) => {
+    if (pageWork === 'media') markImage(e.target);
+    else if (pageWork === 'colors' && e.target instanceof HTMLLinkElement) scheduleRescan();
+  }, true);
 
   /**
    * Many sites draw avatars and thumbnails as CSS background images set in a
@@ -331,10 +336,12 @@
     for (const m of mutations) {
       if (m.type === 'childList') {
         m.addedNodes.forEach(queueSubtree);
-      } else if (m.target !== document.documentElement &&
-                 !(m.attributeName === 'class' && onlyDimmerClassChanged(m))) {
-        queueElement(m.target);
+        if (pageWork === 'colors' && [...m.addedNodes].some(n => n instanceof HTMLStyleElement)) scheduleRescan();
+        continue;
       }
+      if (m.attributeName === 'class' && onlyDimmerClassChanged(m)) continue;
+      if (pageWork === 'colors') queueRestyled(m.target);
+      else if (m.target !== document.documentElement) queueElement(m.target);
     }
   });
 
@@ -353,14 +360,19 @@
         [style*="background-image"]:not([style*="gradient"])) * {
       --dimmer-media-filter: none !important;
     }`;
-  const seenShadowRoots = new WeakSet();
+  const styledShadowRoots = new WeakSet();
+  let observedShadowRoots = new WeakSet();
 
   function attachShadowStyles(shadow) {
-    if (seenShadowRoots.has(shadow)) return;
-    seenShadowRoots.add(shadow);
-    const style = document.createElement('style');
-    style.textContent = SHADOW_CSS;
-    shadow.appendChild(style);
+    if (observedShadowRoots.has(shadow)) return;
+    observedShadowRoots.add(shadow);
+    if (!styledShadowRoots.has(shadow)) {
+      styledShadowRoots.add(shadow);
+      const style = document.createElement('style');
+      style.textContent = SHADOW_CSS;
+      shadow.appendChild(style);
+    }
+    if (pageWork === 'colors') DimmerColors.adopt(shadow);
     bgObserver.observe(shadow, OBSERVE_OPTIONS);
     for (const el of shadow.querySelectorAll('*')) queueElement(el);
   }
@@ -371,11 +383,15 @@
   const bgQueue = new Set();
   let bgScheduled = false;
   const FRAME_BUDGET_MS = 6;
+  const HIDDEN_BUDGET_MS = 30; // nothing on screen to keep smooth
 
   function scheduleQueue() {
     if (bgScheduled) return;
     bgScheduled = true;
-    requestAnimationFrame(processBackgroundQueue);
+    // Hidden tabs get no animation frames; use timers so a tab opened in the
+    // background is ready by the time it is looked at
+    if (document.hidden) setTimeout(processBackgroundQueue);
+    else requestAnimationFrame(processBackgroundQueue);
   }
 
   function queueElement(el) {
@@ -384,9 +400,44 @@
     scheduleQueue();
   }
 
+  const COLOR_BATCH_SIZE = 150;
+
+  function processColorQueue(end) {
+    while (bgQueue.size && performance.now() < end) {
+      const batch = [];
+      for (const el of bgQueue) {
+        bgQueue.delete(el);
+        if (!el.isConnected) continue;
+        if (el.shadowRoot) attachShadowStyles(el.shadowRoot);
+        batch.push(el);
+        if (batch.length >= COLOR_BATCH_SIZE) break;
+      }
+      DimmerColors.process(batch).forEach(queueSubtree);
+    }
+  }
+
+  // A new class or style can also change the colors of everything inside the element
+  const RESTYLE_MAX_DESCENDANTS = 400;
+  function queueRestyled(el) {
+    if (el === document.documentElement || el === document.body) scheduleRescan();
+    else if (el.getElementsByTagName('*').length <= RESTYLE_MAX_DESCENDANTS) queueSubtree(el);
+    else queueElement(el);
+  }
+
+  let rescanTimer = null;
+  function scheduleRescan() {
+    clearTimeout(rescanTimer);
+    rescanTimer = setTimeout(rescanPage, 100);
+  }
+
   function processBackgroundQueue() {
     bgScheduled = false;
-    const end = performance.now() + FRAME_BUDGET_MS;
+    const end = performance.now() + (document.hidden ? HIDDEN_BUDGET_MS : FRAME_BUDGET_MS);
+    if (pageWork === 'colors') {
+      processColorQueue(end);
+      if (bgQueue.size) scheduleQueue();
+      return;
+    }
     const it = bgQueue.values();
     while (bgQueue.size && performance.now() < end) {
       const el = it.next().value;
@@ -405,21 +456,43 @@
     for (const el of node.getElementsByTagName('*')) queueElement(el);
   }
 
-  function startBackgroundScan() {
-    if (document.body) queueSubtree(document.body);
+  /**
+   * Scanning and watching the page is only done in modes that need it: 'media' flips
+   * pictures back in the invert modes, 'colors' recolors the page in Charcoal mode.
+   * Leftover markers are harmless: the stylesheets ignore them in other modes.
+   */
+  let pageWork = null;
+  let pageWorkRunning = false;
+
+  function setPageWork(work) {
+    if (work !== pageWork) {
+      pageWork = work;
+      pageWorkRunning = false;
+      bgObserver.disconnect();
+      bgQueue.clear();
+      observedShadowRoots = new WeakSet();
+      DimmerColors.setEnabled(work === 'colors');
+    }
+    // Colors start right away, so light boxes are dark the first time they are painted
+    if (!work || pageWorkRunning || (work === 'media' && document.readyState === 'loading')) return;
+    pageWorkRunning = true;
+    if (work === 'media') document.querySelectorAll('img').forEach(markImage);
+    rescanPage();
     bgObserver.observe(document.documentElement, OBSERVE_OPTIONS);
   }
 
+  function rescanPage() {
+    if (pageWorkRunning && document.body) queueSubtree(document.body);
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', startBackgroundScan, { once: true });
-  } else {
-    startBackgroundScan();
+    document.addEventListener('DOMContentLoaded', () => setPageWork(pageWork), { once: true });
   }
   // Stylesheets that finish loading late can add background images after the first pass
   // Custom elements can also attach shadow roots late, so rescan once more after that
   window.addEventListener('load', () => {
-    if (document.body) queueSubtree(document.body);
-    setTimeout(() => { if (document.body) queueSubtree(document.body); }, 1500);
+    rescanPage();
+    setTimeout(rescanPage, 1500);
   }, { once: true });
 
   // Check for native dark themes once the page has styled itself
@@ -451,17 +524,33 @@
     setTimeout(refreshNativeDark, 1500);
   }, { once: true });
 
+  // Initial load
+  loadConfigAndApply();
+
+  // Follow the schedule on pages that stay open. The clock is checked regularly
+  // instead of using one long timer, because timers pause while a computer sleeps.
+  function followSchedule() {
+    if (!configLoaded || currentConfig.activationMode !== 'schedule') return;
+    const isActive = DimmerCommon.shouldBeActive(currentHostname, currentConfig, systemDarkQuery.matches);
+    if (isActive !== themeActive) applyThemeAnimated(currentConfig);
+  }
+  setInterval(followSchedule, 20000);
+  document.addEventListener('visibilitychange', followSchedule);
+
   // Listen for storage changes in real-time
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName === 'local') {
-      for (const key in changes) {
-        currentConfig[key] = changes[key].newValue;
-      }
-      applyThemeAnimated(currentConfig);
+    if (areaName !== 'local') return;
+    if (!configLoaded) {
+      loadConfigAndApply();
+      return;
     }
+    const updated = { ...currentConfig };
+    for (const key in changes) updated[key] = changes[key].newValue;
+    currentConfig = normalizeConfig(updated);
+    applyThemeAnimated(currentConfig);
   });
 
-  // Listen for direct messages from popup or background service worker
+  // Listen for direct messages from the background service worker
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.action === 'PING') {
       sendResponse({ status: 'OK', active: document.documentElement.classList.contains('dimmer-active') });
@@ -469,23 +558,22 @@
       sendResponse({
         hostname: currentHostname,
         isActive: document.documentElement.classList.contains('dimmer-active'),
+        systemIsDark: systemDarkQuery.matches,
         config: currentConfig
       });
-    } else if (message.action === 'UPDATE_CONFIG') {
-      currentConfig = { ...currentConfig, ...message.config };
-      applyThemeAnimated(currentConfig);
-      sendResponse({ success: true });
     }
-    return true;
   });
 
   // System color scheme change listener
-  if (window.matchMedia) {
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-      // The site may switch its own theme with the OS, so re-detect too
-      pageIsNativelyDark = detectNativeDark();
-      applyTheme(currentConfig);
-    });
-  }
+  systemDarkQuery.addEventListener('change', () => {
+    if (!configLoaded) return;
+    applyTheme(currentConfig);
+    refreshNativeDark(); // the site may switch its own theme with the OS
+    if (window === window.top && currentConfig.activationMode === 'system') {
+      try {
+        chrome.runtime.sendMessage({ action: 'SYSTEM_THEME_CHANGED' }).catch(() => {});
+      } catch (e) { /* the extension was reloaded; this copy of the script is orphaned */ }
+    }
+  });
 })();
 

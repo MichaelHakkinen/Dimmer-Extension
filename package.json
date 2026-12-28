@@ -1,0 +1,10 @@
+{
+  "name": "dimmer-extension",
+  "private": true,
+  "scripts": {
+    "test": "node test/e2e/run.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -4,24 +4,9 @@
  */
 
 document.addEventListener('DOMContentLoaded', () => {
-  const DEFAULT_CONFIG = {
-    enabled: true,
-    mode: 'smart',
-    brightness: 90,
-    contrast: 95,
-    sepia: 0,
-    grayscale: 0,
-    activationMode: 'always',
-    scheduleStart: '19:00',
-    scheduleEnd: '07:00',
-    siteListMode: 'blacklist',
-    excludedSites: [],
-    fontBold: 'none',
-    fontSmoothing: true,
-    smoothTransition: true
-  };
+  const { DEFAULT_CONFIG, cleanDomain, pickValid } = DimmerCommon;
 
-  let currentConfig = { ...DEFAULT_CONFIG };
+  const store = DimmerCommon.createConfigStore(renderUI);
 
   // UI Tabs
   const navItems = document.querySelectorAll('.nav-item');
@@ -78,6 +63,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderUI() {
+    const currentConfig = store.config;
     // Mode
     modeRadios.forEach(r => {
       r.checked = (r.value === currentConfig.mode);
@@ -88,27 +74,27 @@ document.addEventListener('DOMContentLoaded', () => {
       r.checked = (r.value === currentConfig.activationMode);
     });
     optScheduleRow.style.display = (currentConfig.activationMode === 'schedule') ? 'flex' : 'none';
-    schedStart.value = currentConfig.scheduleStart || '19:00';
-    schedEnd.value = currentConfig.scheduleEnd || '07:00';
+    schedStart.value = currentConfig.scheduleStart;
+    schedEnd.value = currentConfig.scheduleEnd;
 
     // Transition
-    optTransition.checked = currentConfig.smoothTransition !== false;
+    optTransition.checked = currentConfig.smoothTransition;
 
     // List mode
     listModeRadios.forEach(r => {
-      r.checked = (r.value === (currentConfig.siteListMode || 'blacklist'));
+      r.checked = (r.value === currentConfig.siteListMode);
     });
 
     // Typography
-    optFontBold.value = currentConfig.fontBold || 'none';
-    optFontSmoothing.checked = currentConfig.fontSmoothing !== false;
+    optFontBold.value = currentConfig.fontBold;
+    optFontSmoothing.checked = currentConfig.fontSmoothing;
 
     // Domains
     renderDomainList();
   }
 
   function renderDomainList() {
-    const list = Array.isArray(currentConfig.excludedSites) ? currentConfig.excludedSites : [];
+    const list = store.config.excludedSites;
     optSitesCount.textContent = list.length;
     optDomainList.innerHTML = '';
 
@@ -144,29 +130,18 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function saveConfig(updatedProps) {
-    currentConfig = { ...currentConfig, ...updatedProps };
-    chrome.storage.local.set(currentConfig, () => {
-      renderUI();
-      showToast('Settings updated');
-    });
+  function saveConfig(updatedProps, message = 'Settings updated') {
+    store.save(updatedProps, () => showToast(message));
   }
 
   function addDomain(domain) {
-    const clean = domain.toLowerCase().trim().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
-    if (!clean) return;
-
-    let list = Array.isArray(currentConfig.excludedSites) ? [...currentConfig.excludedSites] : [];
-    if (!list.includes(clean)) {
-      list.push(clean);
-      saveConfig({ excludedSites: list });
-    }
+    const clean = cleanDomain(domain);
+    const list = store.config.excludedSites;
+    if (clean && !list.includes(clean)) saveConfig({ excludedSites: [...list, clean] });
   }
 
   function removeDomain(domain) {
-    let list = Array.isArray(currentConfig.excludedSites) ? [...currentConfig.excludedSites] : [];
-    list = list.filter(s => s.toLowerCase() !== domain.toLowerCase());
-    saveConfig({ excludedSites: list });
+    saveConfig({ excludedSites: store.config.excludedSites.filter(s => s !== domain) });
   }
 
   // Event Listeners
@@ -183,11 +158,11 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   schedStart.addEventListener('change', () => {
-    saveConfig({ scheduleStart: schedStart.value });
+    if (schedStart.value) saveConfig({ scheduleStart: schedStart.value });
   });
 
   schedEnd.addEventListener('change', () => {
-    saveConfig({ scheduleEnd: schedEnd.value });
+    if (schedEnd.value) saveConfig({ scheduleEnd: schedEnd.value });
   });
 
   optTransition.addEventListener('change', () => {
@@ -239,7 +214,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Export Settings
   exportBtn.addEventListener('click', () => {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(currentConfig, null, 2));
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(store.config, null, 2));
     const dlAnchor = document.createElement('a');
     dlAnchor.setAttribute('href', dataStr);
     dlAnchor.setAttribute('download', `dimmer-settings-${new Date().toISOString().slice(0, 10)}.json`);
@@ -254,23 +229,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
   importFileInput.addEventListener('change', (e) => {
     const file = e.target.files[0];
+    e.target.value = ''; // so picking the same file again still triggers a change
     if (!file) return;
+
+    const showStatus = (text) => {
+      importStatus.textContent = text;
+      setTimeout(() => { importStatus.textContent = ''; }, 3000);
+    };
 
     const reader = new FileReader();
     reader.onload = (event) => {
+      let imported;
       try {
-        const imported = JSON.parse(event.target.result);
-        chrome.storage.local.set(imported, () => {
-          currentConfig = { ...DEFAULT_CONFIG, ...imported };
-          renderUI();
-          importStatus.textContent = 'Import successful!';
-          showToast('Settings imported successfully');
-          setTimeout(() => { importStatus.textContent = ''; }, 3000);
-        });
+        imported = pickValid(JSON.parse(event.target.result));
       } catch (err) {
-        importStatus.textContent = 'Invalid JSON file';
-        setTimeout(() => { importStatus.textContent = ''; }, 3000);
+        showStatus('Invalid JSON file');
+        return;
       }
+      if (Object.keys(imported).length === 0) {
+        showStatus('No Dimmer settings found in this file');
+        return;
+      }
+      saveConfig(imported, 'Settings imported successfully');
+      showStatus('Import successful!');
     };
     reader.readAsText(file);
   });
@@ -278,20 +259,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // Reset to Defaults
   resetAllBtn.addEventListener('click', () => {
     if (confirm('Reset all Dimmer settings to factory defaults?')) {
-      chrome.storage.local.clear(() => {
-        chrome.storage.local.set(DEFAULT_CONFIG, () => {
-          currentConfig = { ...DEFAULT_CONFIG };
-          renderUI();
-          showToast('All settings reset to default');
-        });
-      });
+      saveConfig({ ...DEFAULT_CONFIG }, 'All settings reset to default');
     }
   });
 
   // Initialize
-  chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
-    currentConfig = { ...DEFAULT_CONFIG, ...items };
-    renderUI();
-  });
+  store.refresh();
 });
-

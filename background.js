@@ -3,25 +3,24 @@
  * Manages defaults, context menus, keyboard shortcuts, and badge state
  */
 
-const DEFAULT_CONFIG = {
-  enabled: true,
-  mode: 'smart',
-  brightness: 90,
-  contrast: 95,
-  sepia: 0,
-  grayscale: 0,
-  activationMode: 'always',
-  scheduleStart: '19:00',
-  scheduleEnd: '07:00',
-  siteListMode: 'blacklist',
-  excludedSites: []
-};
+importScripts('common.js');
+
+const {
+  DEFAULT_CONFIG, hostnameFromUrl, normalizeConfig, isSiteAllowed, listWithSite, shouldBeActive
+} = DimmerCommon;
+
+const SCHEDULE_ALARMS = { 'dimmer-schedule-start': 'scheduleStart', 'dimmer-schedule-end': 'scheduleEnd' };
+
+function getConfig(callback) {
+  chrome.storage.local.get(DEFAULT_CONFIG, (items) => callback(normalizeConfig(items)));
+}
 
 // Set initial defaults on install
-chrome.runtime.onInstalled.addListener((details) => {
-  chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
-    chrome.storage.local.set({ ...DEFAULT_CONFIG, ...items }, () => {
+chrome.runtime.onInstalled.addListener(() => {
+  getConfig((config) => {
+    chrome.storage.local.set(config, () => {
       updateAllTabsBadge();
+      syncScheduleAlarms();
     });
   });
 
@@ -40,51 +39,69 @@ chrome.runtime.onInstalled.addListener((details) => {
   });
 });
 
+chrome.runtime.onStartup.addListener(() => {
+  syncScheduleAlarms();
+  updateAllTabsBadge();
+});
+
 /**
- * Clean domain helper
+ * Wake up when the schedule starts and ends so the badge changes on time.
+ * (Pages watch the clock themselves, see content.js.)
  */
-function getCleanHostname(url) {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return parsed.hostname.toLowerCase().replace(/^www\./, '');
-  } catch (e) {
-    return null;
-  }
+function syncScheduleAlarms() {
+  getConfig((config) => {
+    for (const [name, key] of Object.entries(SCHEDULE_ALARMS)) {
+      if (config.activationMode !== 'schedule') {
+        chrome.alarms.clear(name);
+        continue;
+      }
+      const [hours, minutes] = config[key].split(':').map(Number);
+      const next = new Date();
+      next.setHours(hours, minutes, 0, 0);
+      if (next <= new Date()) next.setDate(next.getDate() + 1);
+      chrome.alarms.create(name, { when: next.getTime() });
+    }
+  });
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (!(alarm.name in SCHEDULE_ALARMS)) return;
+  updateAllTabsBadge();
+  syncScheduleAlarms();
+});
+
+/**
+ * Service workers can't read the OS theme, so ask the page
+ */
+function getSystemIsDark(tabId, callback) {
+  chrome.tabs.sendMessage(tabId, { action: 'GET_STATUS' }, { frameId: 0 }, (response) => {
+    // No content script in this tab: assume dark rather than showing a wrong OFF
+    callback(chrome.runtime.lastError || !response ? true : response.systemIsDark);
+  });
 }
 
 /**
  * Update the extension badge for a specific tab
  */
 function updateTabBadge(tabId, url) {
-  const domain = getCleanHostname(url);
-  chrome.storage.local.get(DEFAULT_CONFIG, (config) => {
-    if (!config.enabled) {
-      chrome.action.setBadgeText({ tabId, text: 'OFF' });
-      chrome.action.setBadgeBackgroundColor({ tabId, color: '#64748b' });
-      return;
-    }
+  const domain = hostnameFromUrl(url);
+  const setBadge = (text, color) => {
+    // The tab may have been closed in the meantime
+    chrome.action.setBadgeText({ tabId, text }).catch(() => {});
+    if (color) chrome.action.setBadgeBackgroundColor({ tabId, color }).catch(() => {});
+  };
 
-    if (!domain) {
-      chrome.action.setBadgeText({ tabId, text: '' });
-      return;
-    }
+  getConfig((config) => {
+    if (!config.enabled) return setBadge('OFF', '#64748b');
+    if (!domain) return setBadge('');
+    if (!isSiteAllowed(domain, config)) return setBadge('OFF', '#ef4444');
 
-    const list = Array.isArray(config.excludedSites) ? config.excludedSites : [];
-    const isDomainInList = list.some(item => {
-      const clean = item.toLowerCase().trim().replace(/^www\./, '');
-      return domain === clean || domain.endsWith('.' + clean);
-    });
-
-    const isActive = config.siteListMode === 'blacklist' ? !isDomainInList : isDomainInList;
-
-    if (isActive) {
-      chrome.action.setBadgeText({ tabId, text: 'ON' });
-      chrome.action.setBadgeBackgroundColor({ tabId, color: '#0ea5e9' });
-    } else {
-      chrome.action.setBadgeText({ tabId, text: 'OFF' });
-      chrome.action.setBadgeBackgroundColor({ tabId, color: '#ef4444' });
-    }
+    const show = (systemIsDark) => {
+      if (shouldBeActive(domain, config, systemIsDark)) setBadge('ON', '#0ea5e9');
+      else setBadge('OFF', '#64748b'); // allowed here, but waiting for the schedule or OS theme
+    };
+    if (config.activationMode === 'system') getSystemIsDark(tabId, show);
+    else show(false);
   });
 }
 
@@ -118,32 +135,26 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
 // Watch storage updates to refresh badges
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === 'local') {
-    updateAllTabsBadge();
-  }
+  if (areaName !== 'local') return;
+  updateAllTabsBadge();
+  if (changes.activationMode || changes.scheduleStart || changes.scheduleEnd) syncScheduleAlarms();
+});
+
+// A page noticed that the OS switched between light and dark
+chrome.runtime.onMessage.addListener((message) => {
+  if (message.action === 'SYSTEM_THEME_CHANGED') updateAllTabsBadge();
 });
 
 /**
- * Toggle site exclusion
+ * Turn Dimmer on or off for a site (same rules as the popup toggle)
  */
 function toggleSite(url) {
-  const domain = getCleanHostname(url);
+  const domain = hostnameFromUrl(url);
   if (!domain) return;
 
-  chrome.storage.local.get(DEFAULT_CONFIG, (config) => {
-    let list = Array.isArray(config.excludedSites) ? [...config.excludedSites] : [];
-    const cleanList = list.map(s => s.toLowerCase().trim().replace(/^www\./, ''));
-    const index = cleanList.indexOf(domain);
-
-    if (index > -1) {
-      list.splice(index, 1);
-    } else {
-      list.push(domain);
-    }
-
-    chrome.storage.local.set({ excludedSites: list }, () => {
-      updateAllTabsBadge();
-    });
+  getConfig((config) => {
+    const allowed = !isSiteAllowed(domain, config);
+    chrome.storage.local.set({ excludedSites: listWithSite(domain, config, allowed) });
   });
 }
 
@@ -151,12 +162,7 @@ function toggleSite(url) {
  * Toggle global dark mode state
  */
 function toggleGlobal() {
-  chrome.storage.local.get(['enabled'], (result) => {
-    const newState = !(result.enabled !== false);
-    chrome.storage.local.set({ enabled: newState }, () => {
-      updateAllTabsBadge();
-    });
-  });
+  getConfig((config) => chrome.storage.local.set({ enabled: !config.enabled }));
 }
 
 // Handle Context Menu clicks
@@ -180,4 +186,3 @@ chrome.commands.onCommand.addListener((command) => {
     });
   }
 });
-

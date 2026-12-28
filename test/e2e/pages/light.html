@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<title>Light page</title>
+<style>
+  #picture { width: 50px; height: 50px; background-image: url(/a.png); }
+  #scroller { height: 150px; width: 300px; overflow: scroll; }
+</style>
+<p>light</p>
+<canvas></canvas>
+<div id="scroller"><div style="height: 900px; width: 900px">scroller</div></div>
+<div id="picture"></div>
+<x-widget></x-widget>
+<script>
+  document.querySelector('x-widget').attachShadow({ mode: 'open' }).innerHTML = '<b>shadow</b>';
+</script>

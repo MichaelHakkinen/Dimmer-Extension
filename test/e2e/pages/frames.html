@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<title>Page embedding another site</title>
+<p>a.test</p>
+<script>
+  const frame = document.createElement('iframe');
+  frame.src = `http://b.test:${location.port}/frames-middle`;
+  document.body.append(frame);
+</script>

@@ -12,7 +12,7 @@
   - **✨ Smart Dark (Default)**: Inverts light surfaces into rich charcoal dark mode while preserving original colors of photos, videos, canvases, avatars, and icons.
   - **🌑 OLED Black**: Pure #000000 black background for maximum OLED battery savings and high contrast.
   - **🌙 Night Shift**: Retains site layout but dims brightness and introduces a warm sepia tone to filter out blue light at night.
-  - **🎨 Charcoal**: Direct CSS color overrides for a native dark-mode stylesheet experience.
+  - **🎨 Charcoal**: Rewrites the page's own colors into a slate dark theme and keeps text readable, without inverting anything.
 - **Display Tuning Sliders**:
   - **Brightness** (50% – 120%)
   - **Contrast** (60% – 140%)
@@ -57,6 +57,8 @@
 ```
 Dimmer Extension/
 ├── manifest.json              # Chrome Manifest V3 configuration
+├── common.js                  # Shared settings, validation and site rules
+├── colors.js                  # Color engine for Charcoal mode
 ├── background.js              # Background service worker (shortcuts, menus, badges)
 ├── content.js                 # Content script injected at document_start
 ├── css/
@@ -72,7 +74,8 @@ Dimmer Extension/
 │   ├── icon128.png            # 128x128 store/management icon
 │   └── icon.svg               # Vector SVG icon
 ├── test/
-│   └── sample.html            # Test webpage to verify dark mode rendering
+│   ├── sample.html            # Test webpage to verify dark mode rendering
+│   └── e2e/                   # Automated browser tests (npm test)
 ├── scripts/
 │   └── generate_icons.js      # Self-contained Node.js icon generator
 └── README.md                  # Documentation and user guide
@@ -87,3 +90,12 @@ Dimmer Extension/
 3. Switch between **Smart Dark**, **OLED Black**, and **Night Shift**, and adjust the brightness and warmth sliders to your preference.
 4. Try toggling off the current site or using the shortcut <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>.
 
+### Automated tests
+
+With [Node.js](https://nodejs.org) 18 or newer and Google Chrome installed, run:
+
+```text
+npm test
+```
+
+This loads the extension into temporary Chrome profiles, so your own browser isn't touched, and there is nothing to install first. It takes up to about two minutes, mostly because the schedule test waits for a real minute to pass. To run only some suites, name them: `npm test -- charcoal frames`. If Chrome isn't found, set `CHROME_PATH` to its executable.

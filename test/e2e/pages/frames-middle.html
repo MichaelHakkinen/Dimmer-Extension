@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<title>Embedded page embedding a third site</title>
+<p>b.test</p>
+<script>
+  const frame = document.createElement('iframe');
+  frame.src = `http://c.test:${location.port}/light`;
+  document.body.append(frame);
+</script>
