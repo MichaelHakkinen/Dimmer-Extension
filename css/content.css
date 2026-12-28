@@ -132,6 +132,14 @@ html.dimmer-active.dimmer-mode-deep body {
   color-scheme: dark !important;
 }
 
+/* Display tuning sliders. Frames are left out: the top page's filter covers them. */
+html.dimmer-active.dimmer-mode-deep:not(.dimmer-frame) {
+  filter: brightness(var(--dimmer-brightness, 90%))
+          contrast(var(--dimmer-contrast, 95%))
+          sepia(var(--dimmer-sepia, 0%))
+          grayscale(var(--dimmer-grayscale, 0%)) !important;
+}
+
 /* Added while content.js measures the site's own colors, so running fades can't skew them */
 html.dimmer-measuring,
 html.dimmer-measuring * {

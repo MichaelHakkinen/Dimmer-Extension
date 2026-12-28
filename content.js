@@ -38,6 +38,7 @@
     'dimmer-mode-oled',
     'dimmer-mode-night',
     'dimmer-mode-deep',
+    'dimmer-frame',
     'dimmer-font-smoothing',
     'dimmer-font-bold-medium',
     'dimmer-font-bold-high'
@@ -162,6 +163,7 @@
     if (isActive) {
       const mode = config.mode;
       wanted.push('dimmer-active');
+      if (isFrame) wanted.push('dimmer-frame');
       // Site is already dark: inverting would make it light again and recoloring isn't needed
       const alreadyDark = pageIsNativelyDark && mode !== 'night';
       // The top page's Night Shift filter already covers its frames; don't dim them twice
@@ -220,7 +222,8 @@
   let animateTimer = null;
   function applyThemeAnimated(config) {
     const root = document.documentElement;
-    if (root && config.smoothTransition) {
+    // Hidden tabs pause the fade halfway, so the old look would flash on return
+    if (root && config.smoothTransition && !document.hidden) {
       root.classList.add('dimmer-animate');
       clearTimeout(animateTimer);
       animateTimer = setTimeout(() => root.classList.remove('dimmer-animate'), 300);
