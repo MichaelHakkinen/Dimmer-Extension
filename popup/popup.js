@@ -1,248 +1,131 @@
 /**
  * Dimmer Dark Mode - Popup Script
- * Coordinates UI with storage and updates the active tab in real time
+ * Shows and changes the settings; open pages follow storage changes on their own
  */
 
 document.addEventListener('DOMContentLoaded', () => {
-  const { DEFAULT_CONFIG, cleanDomain, hostnameFromUrl, isSiteAllowed, isAutomationOn, listWithSite } = DimmerCommon;
+  const { DEFAULT_CONFIG, hostnameFromUrl, isSiteAllowed, isAutomationOn, listWithSite } = DimmerCommon;
   const systemDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  const byId = (id) => document.getElementById(id);
 
-  const store = DimmerCommon.createConfigStore(updateUI);
-  let currentDomain = null;
+  const THEME_DESCRIPTIONS = {
+    smart: 'Turns light pages dark and keeps photos natural.',
+    oled: 'Pure black background with stronger contrast.',
+    night: 'Keeps the original colors, but dimmer and warmer.',
+    deep: 'Recolors pages in soft dark gray without inverting.'
+  };
 
-  // UI Elements
-  const masterToggle = document.getElementById('masterToggle');
-  const siteCard = document.getElementById('siteCard');
-  const siteDomain = document.getElementById('siteDomain');
-  const siteStatus = document.getElementById('siteStatus');
-  const siteToggle = document.getElementById('siteToggle');
-  const siteToggleLabel = document.getElementById('siteToggleLabel');
-
-  const themeBtns = document.querySelectorAll('.theme-btn');
-  const resetSlidersBtn = document.getElementById('resetSlidersBtn');
-
-  const sliderBrightness = document.getElementById('sliderBrightness');
-  const valBrightness = document.getElementById('valBrightness');
-  const sliderContrast = document.getElementById('sliderContrast');
-  const valContrast = document.getElementById('valContrast');
-  const sliderSepia = document.getElementById('sliderSepia');
-  const valSepia = document.getElementById('valSepia');
-  const sliderGrayscale = document.getElementById('sliderGrayscale');
-  const valGrayscale = document.getElementById('valGrayscale');
-
+  const masterToggle = byId('masterToggle');
+  const siteDomain = byId('siteDomain');
+  const siteStatus = byId('siteStatus');
+  const siteToggle = byId('siteToggle');
+  const themeRadios = document.querySelectorAll('input[name="themeMode"]');
+  const sliders = document.querySelectorAll('input[data-setting]');
   const activationRadios = document.querySelectorAll('input[name="activationMode"]');
-  const scheduleInputs = document.getElementById('scheduleInputs');
-  const schedStart = document.getElementById('schedStart');
-  const schedEnd = document.getElementById('schedEnd');
+  const schedStart = byId('schedStart');
+  const schedEnd = byId('schedEnd');
+  const manualSiteInput = byId('manualSiteInput');
 
-  const siteListTitle = document.getElementById('siteListTitle');
-  const excludedCount = document.getElementById('excludedCount');
-  const excludedList = document.getElementById('excludedList');
-  const manualSiteInput = document.getElementById('manualSiteInput');
-  const manualAddSiteBtn = document.getElementById('manualAddSiteBtn');
+  let currentDomain = null;
+  const store = DimmerCommon.createConfigStore(updateUI);
+  const showToast = DimmerUI.createToast(byId('toast'));
+  const renderSiteList = DimmerUI.createSiteList({
+    list: byId('excludedList'),
+    itemClass: 'excluded-item',
+    emptyClass: 'empty-list-msg',
+    fallbackFocus: manualSiteInput,
+    onRemove: (site) => DimmerUI.removeSite(store, site, showToast)
+  });
 
-  /**
-   * Update UI state to reflect currentConfig
-   */
-  function updateUI() {
-    const currentConfig = store.config;
-    masterToggle.checked = currentConfig.enabled;
+  // ==========================================
+  // Rendering
+  // ==========================================
+  function siteStatusText(config, allowed) {
+    if (!config.enabled) return 'Dimmer is off everywhere';
+    if (!allowed) return 'Off for this site';
+    if (isAutomationOn(config, systemDarkQuery.matches)) return 'On for this site';
+    return config.activationMode === 'schedule'
+      ? `Starts at ${config.scheduleStart}`
+      : 'Waiting for system dark mode';
+  }
 
-    // Active theme mode
-    themeBtns.forEach(btn => {
-      if (btn.dataset.mode === currentConfig.mode) {
-        btn.classList.add('active');
-      } else {
-        btn.classList.remove('active');
-      }
-    });
-
-    // Sliders
-    sliderBrightness.value = currentConfig.brightness;
-    valBrightness.textContent = `${sliderBrightness.value}%`;
-
-    sliderContrast.value = currentConfig.contrast;
-    valContrast.textContent = `${sliderContrast.value}%`;
-
-    sliderSepia.value = currentConfig.sepia;
-    valSepia.textContent = `${sliderSepia.value}%`;
-
-    sliderGrayscale.value = currentConfig.grayscale;
-    valGrayscale.textContent = `${sliderGrayscale.value}%`;
-
-    // Activation mode
-    activationRadios.forEach(r => {
-      r.checked = (r.value === currentConfig.activationMode);
-    });
-    scheduleInputs.style.display = (currentConfig.activationMode === 'schedule') ? 'flex' : 'none';
-    schedStart.value = currentConfig.scheduleStart;
-    schedEnd.value = currentConfig.scheduleEnd;
-
-    // Current Site Card
-    if (currentDomain) {
-      siteDomain.textContent = currentDomain;
-      const allowed = isSiteAllowed(currentDomain, currentConfig);
-
-      siteToggle.checked = allowed;
-      siteToggle.disabled = !currentConfig.enabled;
-
-      if (!currentConfig.enabled) {
-        siteStatus.textContent = 'Dimmer is paused globally';
-        siteStatus.className = 'site-status disabled';
-        siteToggleLabel.textContent = 'Paused';
-        siteCard.classList.add('site-disabled');
-      } else if (allowed) {
-        if (isAutomationOn(currentConfig, systemDarkQuery.matches)) siteStatus.textContent = 'Dark Mode Active';
-        else if (currentConfig.activationMode === 'schedule') siteStatus.textContent = `Starts at ${currentConfig.scheduleStart}`;
-        else siteStatus.textContent = 'Waiting for system dark mode';
-        siteStatus.className = 'site-status';
-        siteToggleLabel.textContent = 'Active';
-        siteCard.classList.remove('site-disabled');
-      } else {
-        siteStatus.textContent = currentConfig.siteListMode === 'whitelist'
-          ? 'Not in your included sites' : 'Excluded on this site';
-        siteStatus.className = 'site-status disabled';
-        siteToggleLabel.textContent = 'Disabled';
-        siteCard.classList.add('site-disabled');
-      }
-    } else {
-      siteDomain.textContent = 'System / Restricted Page';
-      siteStatus.textContent = 'Cannot modify internal browser tabs';
-      siteStatus.className = 'site-status disabled';
+  function renderSiteCard(config) {
+    if (!currentDomain) {
+      siteDomain.textContent = 'This page';
+      siteStatus.textContent = "Chrome doesn't let extensions change it";
+      siteStatus.classList.remove('is-on');
       siteToggle.checked = false;
       siteToggle.disabled = true;
-      siteToggleLabel.textContent = 'N/A';
-      siteCard.classList.add('site-disabled');
-    }
-
-    // Excluded sites list
-    renderExcludedList();
-  }
-
-  /**
-   * Render the site list in accordion
-   */
-  function renderExcludedList() {
-    const list = store.config.excludedSites;
-    const isWhitelist = store.config.siteListMode === 'whitelist';
-    siteListTitle.textContent = isWhitelist ? 'Included Sites' : 'Excluded Sites';
-    excludedCount.textContent = list.length;
-    excludedList.innerHTML = '';
-
-    if (list.length === 0) {
-      const emptyMsg = document.createElement('li');
-      emptyMsg.className = 'empty-list-msg';
-      emptyMsg.textContent = isWhitelist ? 'No included websites yet' : 'No excluded websites yet';
-      excludedList.appendChild(emptyMsg);
       return;
     }
+    const allowed = isSiteAllowed(currentDomain, config);
+    siteDomain.textContent = currentDomain;
+    siteDomain.title = currentDomain;
+    siteStatus.textContent = siteStatusText(config, allowed);
+    siteStatus.classList.toggle('is-on', config.enabled && allowed);
+    siteToggle.checked = allowed;
+    siteToggle.disabled = !config.enabled;
+  }
 
-    list.forEach(site => {
-      const li = document.createElement('li');
-      li.className = 'excluded-item';
+  function updateUI(config) {
+    masterToggle.checked = config.enabled;
+    renderSiteCard(config);
 
-      const span = document.createElement('span');
-      span.textContent = site;
+    themeRadios.forEach(radio => { radio.checked = radio.value === config.mode; });
+    byId('themeDescription').textContent = THEME_DESCRIPTIONS[config.mode];
 
-      const removeBtn = document.createElement('button');
-      removeBtn.className = 'btn-remove-site';
-      removeBtn.innerHTML = '&times;';
-      removeBtn.title = `Remove ${site} from the list`;
-      removeBtn.addEventListener('click', () => {
-        removeExcludedSite(site);
-      });
-
-      li.appendChild(span);
-      li.appendChild(removeBtn);
-      excludedList.appendChild(li);
+    sliders.forEach((slider) => {
+      const value = config[slider.dataset.setting];
+      slider.value = value;
+      slider.setAttribute('aria-valuetext', `${value}%`);
+      slider.style.setProperty('--fill', `${(value - slider.min) / (slider.max - slider.min) * 100}%`);
+      slider.nextElementSibling.textContent = `${value}%`;
     });
-  }
 
-  /**
-   * Remove a site from the site list
-   */
-  function removeExcludedSite(site) {
-    store.save({ excludedSites: store.config.excludedSites.filter(s => s !== site) });
-  }
+    activationRadios.forEach(radio => { radio.checked = radio.value === config.activationMode; });
+    byId('scheduleInputs').hidden = config.activationMode !== 'schedule';
+    schedStart.value = config.scheduleStart;
+    schedEnd.value = config.scheduleEnd;
+    byId('automationNote').textContent = {
+      always: 'Always on',
+      system: 'Follows system',
+      schedule: `${config.scheduleStart} – ${config.scheduleEnd}`
+    }[config.activationMode];
 
-  /**
-   * Add a site to the site list
-   */
-  function addExcludedSite(site) {
-    const clean = cleanDomain(site);
-    const list = store.config.excludedSites;
-    if (clean && !list.includes(clean)) store.save({ excludedSites: [...list, clean] });
+    const isWhitelist = config.siteListMode === 'whitelist';
+    byId('siteListTitle').textContent = isWhitelist ? 'Included sites' : 'Excluded sites';
+    byId('excludedCount').textContent = config.excludedSites.length;
+    renderSiteList(config.excludedSites,
+      isWhitelist ? 'Dimmer is only on for sites you add here.' : 'Dimmer stays off on sites you add here.');
   }
 
   // ==========================================
   // Event Listeners
   // ==========================================
+  byId('openOptionsBtn').addEventListener('click', () => chrome.runtime.openOptionsPage());
 
-  // Settings page shortcut
-  const openOptionsBtn = document.getElementById('openOptionsBtn');
-  if (openOptionsBtn) {
-    openOptionsBtn.addEventListener('click', () => {
-      chrome.runtime.openOptionsPage();
-    });
-  }
+  masterToggle.addEventListener('change', () => store.save({ enabled: masterToggle.checked }));
 
-  // Master switch
-  masterToggle.addEventListener('change', () => {
-    store.save({ enabled: masterToggle.checked });
-  });
-
-  // Current Site Switch
   siteToggle.addEventListener('change', () => {
     if (!currentDomain) return;
     store.save({ excludedSites: listWithSite(currentDomain, store.config, siteToggle.checked) });
   });
 
-  // Theme modes
-  themeBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.mode;
-      store.save({ mode });
-    });
+  themeRadios.forEach((radio) => {
+    radio.addEventListener('change', () => store.save({ mode: radio.value }));
   });
 
-  // Sliders
-  sliderBrightness.addEventListener('input', (e) => {
-    valBrightness.textContent = `${e.target.value}%`;
-    store.save({ brightness: Number(e.target.value) });
+  sliders.forEach((slider) => {
+    slider.addEventListener('input', () => store.save({ [slider.dataset.setting]: Number(slider.value) }));
   });
 
-  sliderContrast.addEventListener('input', (e) => {
-    valContrast.textContent = `${e.target.value}%`;
-    store.save({ contrast: Number(e.target.value) });
+  byId('resetSlidersBtn').addEventListener('click', () => {
+    const { brightness, contrast, sepia, grayscale } = DEFAULT_CONFIG;
+    store.save({ brightness, contrast, sepia, grayscale });
   });
 
-  sliderSepia.addEventListener('input', (e) => {
-    valSepia.textContent = `${e.target.value}%`;
-    store.save({ sepia: Number(e.target.value) });
-  });
-
-  sliderGrayscale.addEventListener('input', (e) => {
-    valGrayscale.textContent = `${e.target.value}%`;
-    store.save({ grayscale: Number(e.target.value) });
-  });
-
-  // Reset sliders
-  resetSlidersBtn.addEventListener('click', () => {
-    store.save({
-      brightness: DEFAULT_CONFIG.brightness,
-      contrast: DEFAULT_CONFIG.contrast,
-      sepia: DEFAULT_CONFIG.sepia,
-      grayscale: DEFAULT_CONFIG.grayscale
-    });
-  });
-
-  // Automation radio buttons
-  activationRadios.forEach(radio => {
-    radio.addEventListener('change', () => {
-      if (radio.checked) {
-        store.save({ activationMode: radio.value });
-      }
-    });
+  activationRadios.forEach((radio) => {
+    radio.addEventListener('change', () => store.save({ activationMode: radio.value }));
   });
 
   schedStart.addEventListener('change', () => {
@@ -253,24 +136,15 @@ document.addEventListener('DOMContentLoaded', () => {
     if (schedEnd.value) store.save({ scheduleEnd: schedEnd.value });
   });
 
-  // Add site manually
-  manualAddSiteBtn.addEventListener('click', () => {
-    if (manualSiteInput.value) {
-      addExcludedSite(manualSiteInput.value);
-      manualSiteInput.value = '';
-    }
-  });
-
-  manualSiteInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && manualSiteInput.value) {
-      addExcludedSite(manualSiteInput.value);
-      manualSiteInput.value = '';
-    }
+  byId('addSiteForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (DimmerUI.addSite(store, manualSiteInput.value, showToast)) manualSiteInput.value = '';
   });
 
   // ==========================================
   // Initialization
   // ==========================================
+  DimmerUI.showShortcuts();
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     if (tabs[0] && tabs[0].url) {
       currentDomain = hostnameFromUrl(tabs[0].url);
@@ -278,4 +152,3 @@ document.addEventListener('DOMContentLoaded', () => {
     store.refresh();
   });
 });
-

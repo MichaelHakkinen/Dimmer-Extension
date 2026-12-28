@@ -44,6 +44,12 @@ html.dimmer-animate {
   transition: filter 0.15s ease-in-out !important;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  html.dimmer-animate {
+    transition: none !important;
+  }
+}
+
 /* The flip-back filter as an inherited variable, so stylesheets injected into
    shadow DOM (which content.css can't reach) can apply it too */
 html.dimmer-active.dimmer-mode-smart {

@@ -9,10 +9,10 @@ module.exports = async (t) => {
   })`);
   const savedSites = async () => (await t.get()).excludedSites.join();
 
-  await t.eventually('popup shows an active site', siteCard, s => s.on && s.status === 'Dark Mode Active');
+  await t.eventually('popup shows an active site', siteCard, s => s.on && s.status === 'On for this site');
 
   await t.set({ siteListMode: 'whitelist' });
-  await t.eventually('open popup follows whitelist mode', siteCard, s => !s.on && s.listTitle === 'Included Sites');
+  await t.eventually('open popup follows whitelist mode', siteCard, s => !s.on && s.listTitle === 'Included sites');
   await popup.eval('siteToggle.click()');
   await t.eventually('whitelist: switching on adds the site', savedSites, s => s === 'sub.a.test');
   await popup.eval('siteToggle.click()');
@@ -45,11 +45,11 @@ module.exports = async (t) => {
   };
   const mixed = { mode: 'night', brightness: 9999, excludedSites: [null, 'https://WWW.B.test/x'], junk: 1 };
   const status = await importFile(JSON.stringify(mixed));
-  t.check('import reports success', status === 'Import successful!', status);
+  t.check('import reports success', status === 'Settings restored.', status);
   await t.eventually('import keeps only valid settings', () => t.get(),
     c => c.mode === 'night' && c.brightness === 100 && c.excludedSites.join() === 'b.test' && !('junk' in c));
-  t.check('import rejects unrelated JSON', (await importFile('null')).startsWith('No Dimmer settings'));
-  t.check('import rejects broken JSON', await importFile('{oops') === 'Invalid JSON file');
+  t.check('import rejects unrelated JSON', (await importFile('null')).includes('no Dimmer settings'));
+  t.check('import rejects broken JSON', (await importFile('{oops')).includes("can't be read"));
 
   await t.options.eval('window.confirm = () => true; resetAllBtn.click()');
   await t.eventually('reset restores the defaults', () => t.get(), c => c.mode === 'smart' && c.brightness === 90);

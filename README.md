@@ -61,18 +61,19 @@ Dimmer Extension/
 ├── colors.js                  # Color engine for Charcoal mode
 ├── background.js              # Background service worker (shortcuts, menus, badges)
 ├── content.js                 # Content script injected at document_start
+├── ui.js                      # Shared popup and settings behavior (toast, site list, shortcuts)
 ├── css/
-│   └── content.css            # Dark mode styles, media preservation, dark scrollbars
-├── popup/
-│   ├── popup.html             # Extension popup UI
-│   ├── popup.css              # Glassmorphic dark popup stylesheet
-│   └── popup.js               # Reactive popup logic and real-time tab sync
+│   ├── content.css            # Dark mode styles, media preservation, dark scrollbars
+│   └── ui.css                 # Shared look of the popup and settings page
+├── popup/                     # Toolbar popup
+├── options/                   # Settings page
 ├── icons/
 │   ├── icon16.png             # 16x16 toolbar icon
 │   ├── icon32.png             # 32x32 icon
 │   ├── icon48.png             # 48x48 icon
 │   ├── icon128.png            # 128x128 store/management icon
-│   └── icon.svg               # Vector SVG icon
+│   ├── icon.svg               # Vector SVG icon
+│   └── ui.svg                 # Interface icons
 ├── test/
 │   ├── sample.html            # Test webpage to verify dark mode rendering
 │   └── e2e/                   # Automated browser tests (npm test)
