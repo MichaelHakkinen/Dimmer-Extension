@@ -74,7 +74,8 @@ Dimmer Extension/
 │   ├── icon128.png            # 128x128 store/management icon
 │   └── icon.svg               # Vector SVG icon
 ├── test/
-│   └── sample.html            # Test webpage to verify dark mode rendering
+│   ├── sample.html            # Test webpage to verify dark mode rendering
+│   └── e2e/                   # Automated browser tests (npm test)
 ├── scripts/
 │   └── generate_icons.js      # Self-contained Node.js icon generator
 └── README.md                  # Documentation and user guide
@@ -89,3 +90,12 @@ Dimmer Extension/
 3. Switch between **Smart Dark**, **OLED Black**, and **Night Shift**, and adjust the brightness and warmth sliders to your preference.
 4. Try toggling off the current site or using the shortcut <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>.
 
+### Automated tests
+
+With [Node.js](https://nodejs.org) 18 or newer and Google Chrome installed, run:
+
+```text
+npm test
+```
+
+This loads the extension into temporary Chrome profiles, so your own browser isn't touched, and there is nothing to install first. It takes up to about two minutes, mostly because the schedule test waits for a real minute to pass. To run only some suites, name them: `npm test -- charcoal frames`. If Chrome isn't found, set `CHROME_PATH` to its executable.
