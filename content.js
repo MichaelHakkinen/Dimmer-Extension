@@ -13,8 +13,20 @@
   const { DEFAULT_CONFIG, cleanDomain, normalizeConfig } = DimmerCommon;
 
   let currentConfig = normalizeConfig({});
-  const currentHostname = cleanDomain(window.location.hostname);
+  const isFrame = window !== window.top;
+  // Embedded frames follow the rules of the site in the address bar, not their own domain
+  const currentHostname = getSiteHostname();
   const systemDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+  function getSiteHostname() {
+    if (!isFrame) return cleanDomain(window.location.hostname);
+    const ancestors = window.location.ancestorOrigins; // nearest parent first, top page last
+    try {
+      return cleanDomain(new URL(ancestors[ancestors.length - 1]).hostname);
+    } catch (e) {
+      return ''; // the top page has no domain (e.g. a local file)
+    }
+  }
 
   // Invert-based modes would turn an already-dark site light, so they are skipped there
   const INVERT_MODES = ['smart', 'oled'];
@@ -173,7 +185,10 @@
       const mode = config.mode;
       wanted.push('dimmer-active');
       // Site is already dark: inverting it would make it light again, so leave it as-is
-      if (!(pageIsNativelyDark && INVERT_MODES.includes(mode))) {
+      const skipInvert = pageIsNativelyDark && INVERT_MODES.includes(mode);
+      // The top page's Night Shift filter already covers its frames; don't dim them twice
+      const skipNight = isFrame && mode === 'night';
+      if (!skipInvert && !skipNight) {
         wanted.push(`dimmer-mode-${mode}`);
       }
       if (config.fontSmoothing) wanted.push('dimmer-font-smoothing');
