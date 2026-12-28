@@ -15,14 +15,11 @@ function getConfig(callback) {
   chrome.storage.local.get(DEFAULT_CONFIG, (items) => callback(normalizeConfig(items)));
 }
 
-// Set initial defaults on install
+// Defaults are filled in whenever settings are read, so nothing is stored on install:
+// writing them here could overwrite a change made at the same moment
 chrome.runtime.onInstalled.addListener(() => {
-  getConfig((config) => {
-    chrome.storage.local.set(config, () => {
-      updateAllTabsBadge();
-      syncScheduleAlarms();
-    });
-  });
+  updateAllTabsBadge();
+  syncScheduleAlarms();
 
   // Create context menus
   chrome.contextMenus.removeAll(() => {
