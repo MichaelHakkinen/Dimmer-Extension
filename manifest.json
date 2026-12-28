@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Dimmer - Universal Dark Mode",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Instantly transform every website into a sleek, eye-comfort dark mode with smart media preservation and zero flicker.",
   "icons": {
     "16": "icons/icon16.png",
