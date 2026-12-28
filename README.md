@@ -12,7 +12,7 @@
   - **✨ Smart Dark (Default)**: Inverts light surfaces into rich charcoal dark mode while preserving original colors of photos, videos, canvases, avatars, and icons.
   - **🌑 OLED Black**: Pure #000000 black background for maximum OLED battery savings and high contrast.
   - **🌙 Night Shift**: Retains site layout but dims brightness and introduces a warm sepia tone to filter out blue light at night.
-  - **🎨 Charcoal**: Direct CSS color overrides for a native dark-mode stylesheet experience.
+  - **🎨 Charcoal**: Rewrites the page's own colors into a slate dark theme and keeps text readable, without inverting anything.
 - **Display Tuning Sliders**:
   - **Brightness** (50% – 120%)
   - **Contrast** (60% – 140%)
@@ -58,6 +58,7 @@
 Dimmer Extension/
 ├── manifest.json              # Chrome Manifest V3 configuration
 ├── common.js                  # Shared settings, validation and site rules
+├── colors.js                  # Color engine for Charcoal mode
 ├── background.js              # Background service worker (shortcuts, menus, badges)
 ├── content.js                 # Content script injected at document_start
 ├── css/

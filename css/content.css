@@ -121,7 +121,8 @@ html.dimmer-active.dimmer-mode-night {
 
 /* ==========================================================================
    Mode 4: DEEP CHARCOAL (Direct Color Replacement)
-   A rich, modern dark theme without filter inversion.
+   A rich, modern dark theme without filter inversion. These rules only set the
+   base; colors.js recolors the elements on top of it.
    ========================================================================== */
 html.dimmer-active.dimmer-mode-deep,
 html.dimmer-active.dimmer-mode-deep body {
@@ -131,26 +132,10 @@ html.dimmer-active.dimmer-mode-deep body {
   color-scheme: dark !important;
 }
 
-html.dimmer-active.dimmer-mode-deep a {
-  color: #60a5fa !important;
-}
-
-html.dimmer-active.dimmer-mode-deep a:visited {
-  color: #c084fc !important;
-}
-
-html.dimmer-active.dimmer-mode-deep input,
-html.dimmer-active.dimmer-mode-deep textarea,
-html.dimmer-active.dimmer-mode-deep select {
-  background-color: #24292f !important;
-  color: #f1f5f9 !important;
-  border-color: #475569 !important;
-}
-
-html.dimmer-active.dimmer-mode-deep table,
-html.dimmer-active.dimmer-mode-deep th,
-html.dimmer-active.dimmer-mode-deep td {
-  border-color: #334155 !important;
+/* Added while content.js measures the site's own colors, so running fades can't skew them */
+html.dimmer-measuring,
+html.dimmer-measuring * {
+  transition: none !important;
 }
 
 /* ==========================================================================
