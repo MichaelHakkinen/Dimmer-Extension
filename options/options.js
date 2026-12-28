@@ -1,161 +1,94 @@
 /**
- * Dimmer Dark Mode - Options Page Script
- * Handles settings persistence, domain lists, import/export, and shortcuts
+ * Dimmer Dark Mode - Settings Page Script
+ * Handles all settings, the website list, and backup files
  */
 
 document.addEventListener('DOMContentLoaded', () => {
-  const { DEFAULT_CONFIG, cleanDomain, pickValid } = DimmerCommon;
+  const { DEFAULT_CONFIG, pickValid } = DimmerCommon;
+  const byId = (id) => document.getElementById(id);
+  const radios = (name) => document.querySelectorAll(`input[name="${name}"]`);
+
+  const schedStart = byId('optSchedStart');
+  const schedEnd = byId('optSchedEnd');
+  const optTransition = byId('optTransition');
+  const optNewDomain = byId('optNewDomain');
+  const optSearchDomain = byId('optSearchDomain');
+  const optFontBold = byId('optFontBold');
+  const optFontSmoothing = byId('optFontSmoothing');
+  const importFileInput = byId('importFileInput');
+  const importStatus = byId('importStatus');
+
+  const RADIO_SETTINGS = { optMode: 'mode', optActivation: 'activationMode', optListMode: 'siteListMode' };
 
   const store = DimmerCommon.createConfigStore(renderUI);
-
-  // UI Tabs
-  const navItems = document.querySelectorAll('.nav-item');
-  const tabPanels = document.querySelectorAll('.tab-panel');
-
-  navItems.forEach(item => {
-    item.addEventListener('click', () => {
-      const targetTab = item.dataset.tab;
-      navItems.forEach(n => n.classList.remove('active'));
-      tabPanels.forEach(p => p.classList.remove('active'));
-
-      item.classList.add('active');
-      const panel = document.getElementById(`tab-${targetTab}`);
-      if (panel) panel.classList.add('active');
-    });
+  const showToast = DimmerUI.createToast(byId('toast'));
+  const renderSiteList = DimmerUI.createSiteList({
+    list: byId('optDomainList'),
+    itemClass: 'domain-item',
+    emptyClass: 'domain-empty',
+    fallbackFocus: optNewDomain,
+    onRemove: (site) => DimmerUI.removeSite(store, site, showToast)
   });
 
-  // UI Elements
-  const modeRadios = document.querySelectorAll('input[name="optMode"]');
-  const activationRadios = document.querySelectorAll('input[name="optActivation"]');
-  const schedStart = document.getElementById('optSchedStart');
-  const schedEnd = document.getElementById('optSchedEnd');
-  const optScheduleRow = document.getElementById('optScheduleRow');
-  const optTransition = document.getElementById('optTransition');
-
-  const listModeRadios = document.querySelectorAll('input[name="optListMode"]');
-  const optSitesCount = document.getElementById('optSitesCount');
-  const optNewDomain = document.getElementById('optNewDomain');
-  const optAddDomainBtn = document.getElementById('optAddDomainBtn');
-  const optSearchDomain = document.getElementById('optSearchDomain');
-  const optDomainList = document.getElementById('optDomainList');
-  const clearAllSitesBtn = document.getElementById('clearAllSitesBtn');
-
-  const optFontBold = document.getElementById('optFontBold');
-  const optFontSmoothing = document.getElementById('optFontSmoothing');
-
-  const openShortcutsBtn = document.getElementById('openShortcutsBtn');
-  const exportBtn = document.getElementById('exportBtn');
-  const importBtn = document.getElementById('importBtn');
-  const importFileInput = document.getElementById('importFileInput');
-  const importStatus = document.getElementById('importStatus');
-  const resetAllBtn = document.getElementById('resetAllBtn');
-  const toast = document.getElementById('toast');
-
-  let toastTimeout = null;
-  function showToast(msg = 'Preferences saved') {
-    if (!toast) return;
-    toast.textContent = msg;
-    toast.classList.add('show');
-    clearTimeout(toastTimeout);
-    toastTimeout = setTimeout(() => {
-      toast.classList.remove('show');
-    }, 2200);
+  function saveConfig(updatedProps, message = 'Settings saved', onUndo) {
+    store.save(updatedProps, () => showToast(message, onUndo));
   }
 
-  function renderUI() {
-    const currentConfig = store.config;
-    // Mode
-    modeRadios.forEach(r => {
-      r.checked = (r.value === currentConfig.mode);
-    });
-
-    // Activation
-    activationRadios.forEach(r => {
-      r.checked = (r.value === currentConfig.activationMode);
-    });
-    optScheduleRow.style.display = (currentConfig.activationMode === 'schedule') ? 'flex' : 'none';
-    schedStart.value = currentConfig.scheduleStart;
-    schedEnd.value = currentConfig.scheduleEnd;
-
-    // Transition
-    optTransition.checked = currentConfig.smoothTransition;
-
-    // List mode
-    listModeRadios.forEach(r => {
-      r.checked = (r.value === currentConfig.siteListMode);
-    });
-
-    // Typography
-    optFontBold.value = currentConfig.fontBold;
-    optFontSmoothing.checked = currentConfig.fontSmoothing;
-
-    // Domains
-    renderDomainList();
-  }
-
-  function renderDomainList() {
-    const list = store.config.excludedSites;
-    optSitesCount.textContent = list.length;
-    optDomainList.innerHTML = '';
-
-    const filterText = (optSearchDomain.value || '').toLowerCase().trim();
-    const filtered = list.filter(site => site.toLowerCase().includes(filterText));
-
-    if (filtered.length === 0) {
-      const empty = document.createElement('li');
-      empty.className = 'domain-empty';
-      empty.textContent = list.length === 0 ? 'No domains in list' : 'No matching domains found';
-      optDomainList.appendChild(empty);
-      return;
+  // ==========================================
+  // Rendering
+  // ==========================================
+  function renderUI(config) {
+    for (const [name, setting] of Object.entries(RADIO_SETTINGS)) {
+      radios(name).forEach(radio => { radio.checked = radio.value === config[setting]; });
     }
+    byId('optScheduleRow').hidden = config.activationMode !== 'schedule';
+    schedStart.value = config.scheduleStart;
+    schedEnd.value = config.scheduleEnd;
+    optTransition.checked = config.smoothTransition;
+    optFontBold.value = config.fontBold;
+    optFontSmoothing.checked = config.fontSmoothing;
+    renderDomains();
+  }
 
-    filtered.forEach(domain => {
-      const li = document.createElement('li');
-      li.className = 'domain-item';
+  function renderDomains() {
+    const { excludedSites, siteListMode } = store.config;
+    const isWhitelist = siteListMode === 'whitelist';
+    byId('optListTitle').textContent = isWhitelist ? 'Included websites' : 'Excluded websites';
+    byId('optSitesCount').textContent = excludedSites.length;
+    byId('clearAllSitesBtn').hidden = excludedSites.length === 0;
+    byId('optSearchBar').hidden = excludedSites.length === 0;
 
-      const span = document.createElement('span');
-      span.textContent = domain;
+    const filter = excludedSites.length ? optSearchDomain.value.toLowerCase().trim() : '';
+    const emptyMessage = isWhitelist
+      ? 'Your list is empty, so Dimmer is off everywhere.'
+      : 'Your list is empty, so Dimmer is on everywhere.';
+    renderSiteList(excludedSites.filter(site => site.includes(filter)),
+      filter ? 'No websites match your search.' : emptyMessage);
+  }
 
-      const removeBtn = document.createElement('button');
-      removeBtn.className = 'btn-remove-domain';
-      removeBtn.innerHTML = '&times;';
-      removeBtn.title = `Remove ${domain}`;
-      removeBtn.addEventListener('click', () => {
-        removeDomain(domain);
+  // ==========================================
+  // Navigation
+  // ==========================================
+  const navItems = document.querySelectorAll('.nav-item');
+  navItems.forEach((item) => {
+    item.addEventListener('click', () => {
+      navItems.forEach((other) => {
+        const isCurrent = other === item;
+        if (isCurrent) other.setAttribute('aria-current', 'page');
+        else other.removeAttribute('aria-current');
+        byId(`tab-${other.dataset.tab}`).hidden = !isCurrent;
       });
-
-      li.appendChild(span);
-      li.appendChild(removeBtn);
-      optDomainList.appendChild(li);
-    });
-  }
-
-  function saveConfig(updatedProps, message = 'Settings updated') {
-    store.save(updatedProps, () => showToast(message));
-  }
-
-  function addDomain(domain) {
-    const clean = cleanDomain(domain);
-    const list = store.config.excludedSites;
-    if (clean && !list.includes(clean)) saveConfig({ excludedSites: [...list, clean] });
-  }
-
-  function removeDomain(domain) {
-    saveConfig({ excludedSites: store.config.excludedSites.filter(s => s !== domain) });
-  }
-
-  // Event Listeners
-  modeRadios.forEach(r => {
-    r.addEventListener('change', () => {
-      if (r.checked) saveConfig({ mode: r.value });
     });
   });
 
-  activationRadios.forEach(r => {
-    r.addEventListener('change', () => {
-      if (r.checked) saveConfig({ activationMode: r.value });
+  // ==========================================
+  // Settings
+  // ==========================================
+  for (const [name, setting] of Object.entries(RADIO_SETTINGS)) {
+    radios(name).forEach((radio) => {
+      radio.addEventListener('change', () => saveConfig({ [setting]: radio.value }));
     });
-  });
+  }
 
   schedStart.addEventListener('change', () => {
     if (schedStart.value) saveConfig({ scheduleStart: schedStart.value });
@@ -165,77 +98,56 @@ document.addEventListener('DOMContentLoaded', () => {
     if (schedEnd.value) saveConfig({ scheduleEnd: schedEnd.value });
   });
 
-  optTransition.addEventListener('change', () => {
-    saveConfig({ smoothTransition: optTransition.checked });
+  optTransition.addEventListener('change', () => saveConfig({ smoothTransition: optTransition.checked }));
+  optFontBold.addEventListener('change', () => saveConfig({ fontBold: optFontBold.value }));
+  optFontSmoothing.addEventListener('change', () => saveConfig({ fontSmoothing: optFontSmoothing.checked }));
+
+  // ==========================================
+  // Website list
+  // ==========================================
+  byId('optAddForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (DimmerUI.addSite(store, optNewDomain.value, showToast)) optNewDomain.value = '';
   });
 
-  listModeRadios.forEach(r => {
-    r.addEventListener('change', () => {
-      if (r.checked) saveConfig({ siteListMode: r.value });
+  optSearchDomain.addEventListener('input', renderDomains);
+
+  byId('clearAllSitesBtn').addEventListener('click', () => {
+    const removed = store.config.excludedSites;
+    if (!confirm(`Remove all ${removed.length} websites from your list?`)) return;
+    optNewDomain.focus(); // the button disappears with the list
+    saveConfig({ excludedSites: [] }, 'Removed all websites', () => {
+      store.save({ excludedSites: [...new Set([...removed, ...store.config.excludedSites])] });
     });
   });
 
-  optFontBold.addEventListener('change', () => {
-    saveConfig({ fontBold: optFontBold.value });
-  });
-
-  optFontSmoothing.addEventListener('change', () => {
-    saveConfig({ fontSmoothing: optFontSmoothing.checked });
-  });
-
-  optAddDomainBtn.addEventListener('click', () => {
-    if (optNewDomain.value) {
-      addDomain(optNewDomain.value);
-      optNewDomain.value = '';
-    }
-  });
-
-  optNewDomain.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && optNewDomain.value) {
-      addDomain(optNewDomain.value);
-      optNewDomain.value = '';
-    }
-  });
-
-  optSearchDomain.addEventListener('input', () => {
-    renderDomainList();
-  });
-
-  clearAllSitesBtn.addEventListener('click', () => {
-    if (confirm('Are you sure you want to clear all configured domains?')) {
-      saveConfig({ excludedSites: [] });
-    }
-  });
-
-  // Chrome Shortcuts Manager link
-  openShortcutsBtn.addEventListener('click', () => {
+  // ==========================================
+  // Shortcuts
+  // ==========================================
+  byId('openShortcutsBtn').addEventListener('click', () => {
     chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
   });
+  DimmerUI.showShortcuts();
+  window.addEventListener('focus', DimmerUI.showShortcuts); // they may have just been changed
 
-  // Export Settings
-  exportBtn.addEventListener('click', () => {
+  // ==========================================
+  // Backup
+  // ==========================================
+  byId('exportBtn').addEventListener('click', () => {
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(store.config, null, 2));
     const dlAnchor = document.createElement('a');
     dlAnchor.setAttribute('href', dataStr);
     dlAnchor.setAttribute('download', `dimmer-settings-${new Date().toISOString().slice(0, 10)}.json`);
     dlAnchor.click();
-    showToast('Configuration exported');
+    showToast('Backup downloaded');
   });
 
-  // Import Settings
-  importBtn.addEventListener('click', () => {
-    importFileInput.click();
-  });
+  byId('importBtn').addEventListener('click', () => importFileInput.click());
 
   importFileInput.addEventListener('change', (e) => {
     const file = e.target.files[0];
     e.target.value = ''; // so picking the same file again still triggers a change
     if (!file) return;
-
-    const showStatus = (text) => {
-      importStatus.textContent = text;
-      setTimeout(() => { importStatus.textContent = ''; }, 3000);
-    };
 
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -243,26 +155,24 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         imported = pickValid(JSON.parse(event.target.result));
       } catch (err) {
-        showStatus('Invalid JSON file');
+        importStatus.textContent = "This file can't be read. Choose a backup made by Dimmer.";
         return;
       }
       if (Object.keys(imported).length === 0) {
-        showStatus('No Dimmer settings found in this file');
+        importStatus.textContent = 'This file has no Dimmer settings. Choose a backup made by Dimmer.';
         return;
       }
-      saveConfig(imported, 'Settings imported successfully');
-      showStatus('Import successful!');
+      store.save(imported, () => { importStatus.textContent = 'Settings restored.'; });
     };
     reader.readAsText(file);
   });
 
-  // Reset to Defaults
-  resetAllBtn.addEventListener('click', () => {
-    if (confirm('Reset all Dimmer settings to factory defaults?')) {
-      saveConfig({ ...DEFAULT_CONFIG }, 'All settings reset to default');
+  byId('resetAllBtn').addEventListener('click', () => {
+    if (confirm('Reset all settings? This also empties your website list.')) {
+      saveConfig({ ...DEFAULT_CONFIG }, 'All settings reset');
     }
   });
 
-  // Initialize
+  byId('appVersion').textContent = `Version ${chrome.runtime.getManifest().version}`;
   store.refresh();
 });
